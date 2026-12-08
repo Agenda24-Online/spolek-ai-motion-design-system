@@ -1,0 +1,42 @@
+name: Render Spolek.ai video
+on:
+  workflow_dispatch:
+    inputs:
+      composition:
+        description: Video format
+        type: choice
+        options: [Short, Wide]
+        default: Short
+  push:
+    paths:
+      - '.github/workflows/render-video.yml'
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npx remotion browser ensure
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Render
+        env:
+          COMPOSITION: ${{ inputs.composition || 'Short' }}
+        run: npx remotion render src/index.jsx "$COMPOSITION" out/video.mp4 --codec=h264 --concurrency=2
+      - name: Verify MP4
+        env:
+          COMPOSITION: ${{ inputs.composition || 'Short' }}
+        run: |
+          ffprobe -v error -show_streams -show_format -of json out/video.mp4 > out/verification.json
+          python -c 'import json,os; from fractions import Fraction; d=json.load(open("out/verification.json")); v=next(s for s in d["streams"] if s["codec_type"]=="video"); assert (v["width"],v["height"]) == ((1080,1920) if os.environ["COMPOSITION"]=="Short" else (1920,1080)); assert Fraction(v["avg_frame_rate"])==30; assert float(d["format"]["duration"])>0'
+          ffmpeg -v error -xerror -i out/video.mp4 -f null -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spolek-ai-video
+          path: out/
+          retention-days: 7
